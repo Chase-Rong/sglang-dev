@@ -135,7 +135,6 @@ def execute_union_attention(inputs, lease, adapters, host_address):
         lease.layer_id,
         inputs.state.shared_instance,
         inputs.scale_value,
-        1,
         *extra,
     )
     if writeback is not None:
