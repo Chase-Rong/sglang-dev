@@ -12,8 +12,6 @@ from itertools import count
 
 import torch
 
-from sglang.srt.hardware_backend.npu.fsa_native import SHARED_QUERY_HEADS
-
 BACKEND_MAGIC = 0x485350335631
 _INSTANCES = count(1)
 _FORWARD = ContextVar("shared_fsa_forward", default=None)
@@ -374,12 +372,14 @@ def build_shared_inputs(state, **args):
     rope = args["q_rope"]
     if (
         q.ndim != 3
-        or q.shape[1] not in SHARED_QUERY_HEADS
+        or q.shape[1] <= 0
         or q.shape[2] != 512
         or q.dtype != torch.bfloat16
         or rope.shape[-1] != 0
     ):
-        raise ValueError("external_plan requires BF16 query H16 or H32/NoPE512/RoPE0")
+        raise ValueError(
+            "external_plan requires BF16 query NoPE512/RoPE0 and a positive local head count"
+        )
     from .three_stage import build_three_stage_inputs
 
     return build_three_stage_inputs(state, **args)

@@ -32,10 +32,7 @@ def initialize_fsa_backend(backend, model_runner):
     validate_dsa_offload_backend(envs.SGLANG_NPU_DSA_OFFLOAD_BACKEND.get())
     if not envs.SGLANG_NPU_ENABLE_FUSED_SPARSE_ATTENTION.get():
         return
-    from sglang.srt.hardware_backend.npu.fsa_native import (
-        SHARED_QUERY_HEADS,
-        native_ops,
-    )
+    from sglang.srt.hardware_backend.npu.fsa_native import native_ops
     from sglang.srt.hardware_backend.npu.hisparse.speculative_sparse import (
         sparse_mtp_rows,
         sparse_mtp_tail,
@@ -74,9 +71,11 @@ def initialize_fsa_backend(backend, model_runner):
         or backend.kv_lora_rank != 512
         or str(model_runner.dtype) != "torch.bfloat16"
         or str(model_runner.kv_cache_dtype) != "torch.bfloat16"
-        or getattr(backend, "tp_q_head_num", None) not in SHARED_QUERY_HEADS
+        or getattr(backend, "tp_q_head_num", 0) <= 0
     ):
-        raise ValueError("external_plan requires BF16/H16 or H32/NoPE512/RoPE0/page128")
+        raise ValueError(
+            "external_plan requires BF16/NoPE512/RoPE0/page128 and a positive local query head count"
+        )
     native_ops()
     register_shared_execution(backend.req_to_token_pool, load_mode, warmup_threshold)
     config = model_runner.model_config.hf_text_config

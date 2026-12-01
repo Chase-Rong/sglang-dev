@@ -240,7 +240,8 @@ def test_external_plan_rejects_unsupported_execution_settings(fields, match):
         validate(args(npu={**budget(), **fields}))
 
 
-def test_external_plan_initializes_with_only_the_fsa_loader(monkeypatch):
+@pytest.mark.parametrize("heads", [8, 16])
+def test_external_plan_initializes_with_only_the_fsa_loader(monkeypatch, heads):
     from types import ModuleType
     from unittest.mock import Mock
 
@@ -278,7 +279,7 @@ def test_external_plan_initializes_with_only_the_fsa_loader(monkeypatch):
         page_size=128,
         qk_rope_head_dim=0,
         kv_lora_rank=512,
-        tp_q_head_num=16,
+        tp_q_head_num=heads,
         dsa_index_kpool=4,
         device="cpu",
         req_to_token_pool=pool,
