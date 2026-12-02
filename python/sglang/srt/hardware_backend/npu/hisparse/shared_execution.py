@@ -247,12 +247,14 @@ class SharedLayer:
         )
         if capacity > 16384 or state.max_query_routes > 6:
             raise ValueError("FUSED requires C<=16384 and routes<=6")
-        from .config import register_shared_geometry, shared_union_width
+        from .config import (
+            register_shared_geometry,
+            register_shared_warmup,
+            shared_union_width,
+        )
 
         shared_union_width(state.max_query_routes, topk)
-        from .config import register_shared_execution
-
-        register_shared_execution(state.pool, state.load_mode, state.warmup_threshold)
+        register_shared_warmup(state.pool, state.warmup_threshold)
         register_shared_geometry(
             state.pool,
             topk=topk,

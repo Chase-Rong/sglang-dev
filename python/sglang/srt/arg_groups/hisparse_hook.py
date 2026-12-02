@@ -132,7 +132,8 @@ def validate_hisparse(server_args: ServerArgs) -> None:
         is_minimax_sparse,
     )
 
-    hf_config = model_config_of(server_args).hf_config
+    model_config = model_config_of(server_args)
+    hf_config = model_config.hf_config
     is_v4_hisparse = is_deepseek_v4(hf_config)
     if get_platform().is_npu:
         from sglang.srt.hardware_backend.npu.hisparse.config import (
@@ -143,7 +144,7 @@ def validate_hisparse(server_args: ServerArgs) -> None:
         validate_npu_hisparse(
             cfg,
             resolve_npu_hisparse_config(cfg),
-            hf_config,
+            model_config,
             is_dsa=is_deepseek_dsa(hf_config),
             is_v4=is_v4_hisparse,
         )

@@ -26,10 +26,7 @@ def sparse_layer_ids(pool):
 def initialize_fsa_backend(backend, model_runner):
     from sglang.srt.environ import envs
 
-    from .config import validate_dsa_offload_backend
-
     backend.fused_sparse_state = None
-    validate_dsa_offload_backend(envs.SGLANG_NPU_DSA_OFFLOAD_BACKEND.get())
     if not envs.SGLANG_NPU_ENABLE_FUSED_SPARSE_ATTENTION.get():
         return
     from sglang.srt.hardware_backend.npu.fsa_native import native_ops
@@ -41,16 +38,11 @@ def initialize_fsa_backend(backend, model_runner):
     from sglang.srt.runtime_context import get_exec, get_spec
 
     from .config import (
-        register_shared_execution,
         register_shared_geometry,
-        resolve_fsa_execution_abi,
-        resolve_shared_load_mode,
+        register_shared_warmup,
         resolve_shared_warmup_threshold,
-        shared_union_width,
     )
 
-    execution_abi = resolve_fsa_execution_abi()
-    load_mode = resolve_shared_load_mode()
     warmup_threshold = resolve_shared_warmup_threshold()
     if warmup_threshold:
         from sglang.srt.runtime_context import get_parallel
@@ -63,21 +55,8 @@ def initialize_fsa_backend(backend, model_runner):
             raise ValueError(
                 "automatic FSA warmup supports PP=1 target ordinary Decode without speculative/draft workers"
             )
-    if envs.SGLANG_NPU_FUSED_SPARSE_ATTENTION_MODE.get() != "fused":
-        raise ValueError("external_plan requires fused_sparse_attention_mode=fused")
-    if (
-        backend.page_size != 128
-        or backend.qk_rope_head_dim != 0
-        or backend.kv_lora_rank != 512
-        or str(model_runner.dtype) != "torch.bfloat16"
-        or str(model_runner.kv_cache_dtype) != "torch.bfloat16"
-        or getattr(backend, "tp_q_head_num", 0) <= 0
-    ):
-        raise ValueError(
-            "external_plan requires BF16/NoPE512/RoPE0/page128 and a positive local query head count"
-        )
     native_ops()
-    register_shared_execution(backend.req_to_token_pool, load_mode, warmup_threshold)
+    register_shared_warmup(backend.req_to_token_pool, warmup_threshold)
     config = model_runner.model_config.hf_text_config
     from .external_plan_topology import supports_draft_topology
 
@@ -99,7 +78,6 @@ def initialize_fsa_backend(backend, model_runner):
         backend.fused_sparse_topk,
         backend.page_size,
     )
-    shared_union_width(routes, backend.fused_sparse_topk)
     layer_ids = sparse_layer_ids(backend.token_to_kv_pool)
     owner = backend.token_to_kv_pool
     state = getattr(owner, "fsa_runtime_state", None)
@@ -130,7 +108,6 @@ def initialize_fsa_backend(backend, model_runner):
             bcap=batch_capacity,
             tcap=row_capacity,
             graph_reservation=graph_reservation,
-            abi=execution_abi,
         )
         backend.req_to_token_pool._shared_fsa_graph_reservation = graph_reservation
         state = FusedSparseAttentionState(
@@ -144,9 +121,7 @@ def initialize_fsa_backend(backend, model_runner):
             ),
             max_query_routes=routes,
             page_size=backend.page_size,
-            execution_abi=execution_abi,
             batch_capacity=batch_capacity,
-            load_mode=load_mode,
             warmup_threshold=warmup_threshold,
             draft_topology_reuse=draft_topology_reuse,
         )
@@ -154,8 +129,6 @@ def initialize_fsa_backend(backend, model_runner):
         owner.fsa_runtime_state = state
     elif state.pool is not backend.req_to_token_pool:
         raise ValueError("FSA state belongs to a different request pool")
-    if state.execution_abi != execution_abi:
-        raise ValueError("FSA execution ABI cannot change after state allocation")
     if state.three_stage_enabled:
         from .current_kv_writeback import (
             CurrentKvWriteback,

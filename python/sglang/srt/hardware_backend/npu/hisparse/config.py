@@ -203,14 +203,14 @@ def resolve_npu_hisparse_config(server_args, environ=None):
     return NPUHiSparseConfig(top_k=top_k, **values)
 
 
-def validate_npu_hisparse(server_args, config, hf_config, *, is_dsa, is_v4):
+def validate_npu_hisparse(server_args, config, model_config, *, is_dsa, is_v4):
     """Validate NPU-specific model/service contracts without importing devices."""
     if is_v4 or not is_dsa:
         raise ValueError(
             "NPU HiSparse supports existing DSA offload models; DeepSeek V4 is unsupported"
         )
-    dtype = getattr(server_args, "kv_cache_dtype", "auto")
-    if dtype not in ("auto", "float16", "bfloat16"):
+    kv_cache_dtype = getattr(server_args, "kv_cache_dtype", "auto")
+    if kv_cache_dtype not in ("auto", "float16", "bfloat16"):
         raise ValueError("NPU HiSparse Host KV requires float16 or bfloat16 storage")
     graph = getattr(server_args, "cuda_graph_config", None)
     prefill_graph = getattr(getattr(graph, "prefill", None), "backend", "disabled")
@@ -263,7 +263,7 @@ def validate_npu_hisparse(server_args, config, hf_config, *, is_dsa, is_v4):
         raise ValueError(
             "NPU HiSparse requires fixed-width NEXTN/EAGLE, topk=1, draft_tokens=steps+1 and disabled adaptive/windowed drafting"
         )
-    text_config = getattr(hf_config, "text_config", hf_config)
+    text_config = model_config.hf_text_config
 
     def model_value(name, default=None):
         return (
@@ -282,12 +282,9 @@ def validate_npu_hisparse(server_args, config, hf_config, *, is_dsa, is_v4):
         raise ValueError(
             "NPU HiSparse device_buffer_size must cover expanded KPool TopK and tail"
         )
-    query_dtype = getattr(server_args, "dtype", "auto")
-    if query_dtype == "auto":
-        query_dtype = model_value("torch_dtype", model_value("dtype"))
-    if dtype not in ("auto", "bfloat16") or (
-        query_dtype is not None
-        and str(query_dtype) not in ("bfloat16", "torch.bfloat16")
+    if kv_cache_dtype not in ("auto", "bfloat16") or str(model_config.dtype) not in (
+        "bfloat16",
+        "torch.bfloat16",
     ):
         raise ValueError("external_plan requires BF16 query and KV storage")
     if model_value("kv_lora_rank") != 512 or (
@@ -401,12 +398,10 @@ def resolve_shared_warmup_threshold(value=None):
     return threshold
 
 
-def register_shared_execution(pool, load_mode, warmup_threshold):
-    execution = (load_mode, warmup_threshold)
-    existing = getattr(pool, "_shared_fsa_execution_geometry", None)
-    if existing is not None and existing != execution:
+def register_shared_warmup(pool, warmup_threshold):
+    existing = getattr(pool, "_shared_fsa_warmup_threshold", None)
+    if existing is not None and existing != warmup_threshold:
         raise ValueError(
-            "shared target/draft load mode or warmup reservation differs from target sizing"
+            "shared target/draft warmup reservation differs from target sizing"
         )
-    pool._shared_fsa_execution_geometry = execution
-    return execution
+    pool._shared_fsa_warmup_threshold = warmup_threshold

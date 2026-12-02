@@ -52,10 +52,14 @@ def model(**changes):
 
 
 def validate(server, config=None, hf=None, **changes):
+    model_config = SimpleNamespace(
+        dtype=changes.get("model_dtype", getattr(server, "dtype", "bfloat16")),
+        hf_text_config=hf or model(),
+    )
     CONFIG.validate_npu_hisparse(
         server,
         config or CONFIG.resolve_npu_hisparse_config(server, {}),
-        hf or model(),
+        model_config,
         is_dsa=changes.get("is_dsa", True),
         is_v4=changes.get("is_v4", False),
     )
@@ -240,8 +244,7 @@ def test_external_plan_rejects_unsupported_execution_settings(fields, match):
         validate(args(npu={**budget(), **fields}))
 
 
-@pytest.mark.parametrize("heads", [8, 16])
-def test_external_plan_initializes_with_only_the_fsa_loader(monkeypatch, heads):
+def test_external_plan_initializes_without_backend_head_count(monkeypatch):
     from types import ModuleType
     from unittest.mock import Mock
 
@@ -255,16 +258,15 @@ def test_external_plan_initializes_with_only_the_fsa_loader(monkeypatch, heads):
         FusedSparseAttentionState,
     )
 
-    for name, _ in CONFIG.ENV_FIELDS.values():
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("SGLANG_NPU_ENABLE_FUSED_SPARSE_ATTENTION", "1")
+    config = CONFIG.resolve_npu_hisparse_config(args(npu=budget()), {})
+    for name, value in config.environment().items():
+        monkeypatch.setenv(name, value)
     wheel = ModuleType("sgl_kernel_npu.hisparse")
     wheel.load_fsa = Mock()
     monkeypatch.setitem(sys.modules, wheel.__name__, wheel)
     dp_attention = ModuleType("sglang.srt.layers.dp_attention")
     dp_attention.get_eager_max_batch_size = Mock(return_value=4)
     monkeypatch.setitem(sys.modules, dp_attention.__name__, dp_attention)
-    monkeypatch.setattr(runtime_context, "get_disagg", lambda: args("decode"))
     monkeypatch.setattr(runtime_context, "get_spec", lambda: SimpleNamespace())
     decode = SimpleNamespace(backend="disabled", bs=None, max_bs=None)
     monkeypatch.setattr(
@@ -279,7 +281,6 @@ def test_external_plan_initializes_with_only_the_fsa_loader(monkeypatch, heads):
         page_size=128,
         qk_rope_head_dim=0,
         kv_lora_rank=512,
-        tp_q_head_num=heads,
         dsa_index_kpool=4,
         device="cpu",
         req_to_token_pool=pool,
@@ -291,11 +292,6 @@ def test_external_plan_initializes_with_only_the_fsa_loader(monkeypatch, heads):
         spec_algorithm=SimpleNamespace(is_none=lambda: True),
         model_config=SimpleNamespace(hf_text_config=model()),
     )
-    monkeypatch.setenv("SGLANG_NPU_DSA_OFFLOAD_BACKEND", "lim_copy_sfa")
-    with pytest.raises(ValueError, match="requires external_plan"):
-        initialize_fsa_backend(backend, runner)
-    wheel.load_fsa.assert_not_called()
-    monkeypatch.delenv("SGLANG_NPU_DSA_OFFLOAD_BACKEND")
     initialize_fsa_backend(backend, runner)
     wheel.load_fsa.assert_called_once_with()
     dp_attention.get_eager_max_batch_size.assert_called_once_with(pool.size)
@@ -303,6 +299,15 @@ def test_external_plan_initializes_with_only_the_fsa_loader(monkeypatch, heads):
     assert backend.fused_sparse_state.shared_topk == 2051
     assert backend.fused_sparse_state.batch_capacity == 4
     assert backend.fused_sparse_state.row_capacity == 4
+
+
+@pytest.mark.parametrize("checkpoint_dtype", ["float16", "float32"])
+def test_external_plan_accepts_non_bf16_checkpoint_with_bf16_runtime(checkpoint_dtype):
+    validate(
+        args(npu=budget(), dtype="auto"),
+        hf=model(torch_dtype=checkpoint_dtype),
+        model_dtype="bfloat16",
+    )
 
 
 @pytest.mark.parametrize(

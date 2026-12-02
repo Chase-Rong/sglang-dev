@@ -762,7 +762,7 @@ def budget_from_config(kvc, layers):
     execution_abi = resolve_fsa_execution_abi()
     topology_cache_layers = 0
     from sglang.srt.hardware_backend.npu.hisparse.config import (
-        register_shared_execution,
+        register_shared_warmup,
         resolve_shared_load_mode,
         resolve_shared_warmup_threshold,
     )
@@ -775,7 +775,7 @@ def budget_from_config(kvc, layers):
 
     native_workspace = shared_workspace_bytes()
     if pool is not None:
-        register_shared_execution(pool, load_mode, warmup_threshold)
+        register_shared_warmup(pool, warmup_threshold)
     from sglang.srt.hardware_backend.npu.hisparse.external_plan_topology import (
         native_topology_ops,
         supports_draft_topology,
